@@ -87,12 +87,15 @@ jobs:
           HTTP_PROXY: http://${{ env.PROXY_NB_HOST }}:${{ env.PROXY_NB_PORT }}
           HTTPS_PROXY: http://${{ env.PROXY_NB_HOST }}:${{ env.PROXY_NB_PORT }}
           NO_PROXY: localhost,127.0.0.1,.nb.no
+          # Se kommentaren om allowedVersions under.
+          RENOVATE_IGNORE_PRESETS: '["workarounds:mavenCommonsAncientVersion"]'
         run: |
           # Bygges med node så passord med spesialtegn ikke ødelegger JSON-en.
           RENOVATE_HOST_RULES=$(node -e 'console.log(JSON.stringify([{matchHost: process.env.ARTIFACTORY_REPO_HOST, username: process.env.ARTIFACTORY_USER, password: process.env.ARTIFACTORY_PASS}]))')
           # Artifactory-virtualen proxyer også Red Hats Maven-repo; deres ombygde versjoner (x.y.z.redhat-N) skal ikke foreslås.
-          RENOVATE_PACKAGE_RULES=$(node -e 'console.log(JSON.stringify([{matchDatasources: ["maven"], registryUrls: ["https://" + process.env.ARTIFACTORY_REPO_HOST + "/artifactory/repo"], allowedVersions: "!/redhat/"}]))')
-          export RENOVATE_HOST_RULES RENOVATE_PACKAGE_RULES
+          # Presetet workarounds:mavenCommonsAncientVersion (i config:recommended) overstyrer allowedVersions for commons-*,
+          # så det slås av, og mønsteret dets (^200xxxxx) tas med her.
+          RENOVATE_PACKAGE_RULES=$(node -e 'console.log(JSON.stringify([{matchDatasources: ["maven"], registryUrls: ["https://" + process.env.ARTIFACTORY_REPO_HOST + "/artifactory/repo"], allowedVersions: "!/redhat|^200\\d{5}(\\.\\d+)?/"}]))')          export RENOVATE_HOST_RULES RENOVATE_PACKAGE_RULES
           npx --yes renovate@${{ inputs.renovate-version }}
 
       - name: Send Slack notification
