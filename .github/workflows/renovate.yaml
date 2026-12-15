@@ -90,7 +90,8 @@ jobs:
         run: |
           # Bygges med node så passord med spesialtegn ikke ødelegger JSON-en.
           RENOVATE_HOST_RULES=$(node -e 'console.log(JSON.stringify([{matchHost: process.env.ARTIFACTORY_REPO_HOST, username: process.env.ARTIFACTORY_USER, password: process.env.ARTIFACTORY_PASS}]))')
-          RENOVATE_PACKAGE_RULES=$(node -e 'console.log(JSON.stringify([{matchDatasources: ["maven"], registryUrls: ["https://" + process.env.ARTIFACTORY_REPO_HOST + "/artifactory/repo"]}]))')
+          # Artifactory-virtualen proxyer også Red Hats Maven-repo; deres ombygde versjoner (x.y.z.redhat-N) skal ikke foreslås.
+          RENOVATE_PACKAGE_RULES=$(node -e 'console.log(JSON.stringify([{matchDatasources: ["maven"], registryUrls: ["https://" + process.env.ARTIFACTORY_REPO_HOST + "/artifactory/repo"], allowedVersions: "!/redhat/"}]))')
           export RENOVATE_HOST_RULES RENOVATE_PACKAGE_RULES
           npx --yes renovate@${{ inputs.renovate-version }}
 
