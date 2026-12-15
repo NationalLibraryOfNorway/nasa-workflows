@@ -1,0 +1,118 @@
+name: Renovate
+
+# Kjører Renovate mot repoet som kaller workflowen. Maven-oppslag går via Artifactory,
+# fordi Maven Central struper NBs delte egress-IP (HTTP 429), og fordi NB-interne libs bare ligger der.
+# Vault-stien må ha RENOVATE_APP_ID og RENOVATE_APP_PRIVATEKEY for GitHub-appen som lager PR-ene.
+
+env:
+  TZ: "Europe/Oslo"
+
+on:
+  workflow_call:
+    secrets:
+      VAULT_URL:
+        required: true
+      VAULT_SECRET_PATH:
+        required: true
+      VAULT_ROLE_ID:
+        required: true
+      VAULT_SECRET_ID:
+        required: true
+      NASA_GITHUB_SLACK_WEBHOOK_URL:
+        required: false
+    inputs:
+      renovate-version:
+        required: false
+        type: string
+        default: '45'
+      log-level:
+        required: false
+        type: string
+        default: 'info'
+
+concurrency:
+  group: renovate-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    name: Renovate
+    runs-on: self-hosted-linux
+    steps:
+      - name: Import secrets from vault
+        uses: hashicorp/vault-action@v3
+        with:
+          url: ${{ secrets.VAULT_URL }}
+          method: approle
+          roleId: ${{ secrets.VAULT_ROLE_ID }}
+          secretId: ${{ secrets.VAULT_SECRET_ID }}
+          secrets: ${{ secrets.VAULT_SECRET_PATH }} *
+          tlsSkipVerify: true
+
+      - name: Generate token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ env.RENOVATE_APP_ID }}
+          private-key: ${{ env.RENOVATE_APP_PRIVATEKEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      # Commits skal stå på appens bot-bruker, ikke Renovates standardforfatter.
+      - name: Resolve bot identity
+        id: bot
+        uses: actions/github-script@v9
+        env:
+          SLUG: ${{ steps.app-token.outputs.app-slug }}
+        with:
+          github-token: ${{ steps.app-token.outputs.token }}
+          script: |
+            const login = `${process.env.SLUG}[bot]`;
+            const {data} = await github.rest.users.getByUsername({username: login});
+            core.setOutput('author', `${login} <${data.id}+${login}@users.noreply.github.com>`);
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Run Renovate
+        env:
+          RENOVATE_TOKEN: ${{ steps.app-token.outputs.token }}
+          RENOVATE_PLATFORM: github
+          RENOVATE_REPOSITORIES: '["${{ github.repository }}"]'
+          RENOVATE_GIT_AUTHOR: ${{ steps.bot.outputs.author }}
+          LOG_LEVEL: ${{ inputs.log-level }}
+          HTTP_PROXY: http://${{ env.PROXY_NB_HOST }}:${{ env.PROXY_NB_PORT }}
+          HTTPS_PROXY: http://${{ env.PROXY_NB_HOST }}:${{ env.PROXY_NB_PORT }}
+          NO_PROXY: localhost,127.0.0.1,.nb.no
+        run: |
+          # Bygges med node så passord med spesialtegn ikke ødelegger JSON-en.
+          RENOVATE_HOST_RULES=$(node -e 'console.log(JSON.stringify([{matchHost: process.env.ARTIFACTORY_REPO_HOST, username: process.env.ARTIFACTORY_USER, password: process.env.ARTIFACTORY_PASS}]))')
+          RENOVATE_PACKAGE_RULES=$(node -e 'console.log(JSON.stringify([{matchDatasources: ["maven"], registryUrls: ["https://" + process.env.ARTIFACTORY_REPO_HOST + "/artifactory/repo"]}]))')
+          export RENOVATE_HOST_RULES RENOVATE_PACKAGE_RULES
+          npx --yes renovate@${{ inputs.renovate-version }}
+
+      - name: Send Slack notification
+        if: failure()
+        uses: slackapi/slack-github-action@v2.0.0
+        with:
+          webhook: ${{ secrets.NASA_GITHUB_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: "🔄 Renovate feilet i ${{ github.repository }}!"
+            blocks:
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: "*🔄 Renovate feilet*\n\nAvhengighetsoppdateringen kjørte ikke ferdig."
+              - type: "section"
+                fields:
+                  - type: "mrkdwn"
+                    text: "*Repository:*\n${{ github.repository }}"
+              - type: "actions"
+                elements:
+                  - type: "button"
+                    text:
+                      type: "plain_text"
+                      text: "Se workflow kjøring"
+                    url: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
