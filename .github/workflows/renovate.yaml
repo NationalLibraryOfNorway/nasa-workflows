@@ -6,6 +6,8 @@ name: Renovate
 
 env:
   TZ: "Europe/Oslo"
+  # Runneren har proxy-variabler satt; Node-baserte actions og Renovate krever da native proxy-støtte.
+  NODE_USE_ENV_PROXY: "1"
 
 on:
   workflow_call:
